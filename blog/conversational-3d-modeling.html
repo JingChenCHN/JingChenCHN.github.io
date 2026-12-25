@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>对话式建模：用 Claude Code + Blender，两天做出三个 3D 资产</title>
+  <meta name="description" content="不需要 3D 基础，也能让 AI 帮你做 3D 模型？本文以产品经理视角、用大白话拆解「对话式建模」：Claude Code 把建模逻辑写成配方脚本，经 MCP 桥注入运行中的 Blender 执行，渲染出图后 AI 自己看图迭代，你在关键节点拍板验收。两天做出布偶猫、数字孪生行人与智驾采集车三个资产，附名词小词典、方法论与踩坑经验。 / No 3D background needed. From a product manager's view, this post explains conversational 3D modeling in plain language: Claude Code writes parameterized build scripts, injects them into a running Blender through an MCP bridge, renders previews and self-reviews the images, while you approve at stage gates. Three assets shipped in two days — a ragdoll cat, a digital-twin pedestrian, and an autonomous-driving survey vehicle — plus a glossary, a working method, and hard-won lessons." />
+  <link rel="icon" href="../assets/img/avatar.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="../assets/css/style.css" />
+  <style>
+    /* ---- article diagrams (blueprint palette, scoped to this page) ---- */
+    .dgm { margin: 22px 0 30px; overflow-x: auto; }
+    .dgm-cap { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 10px; }
+    .dgm-cap b { color: var(--accent); font-weight: 600; }
+    .dgm-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+    .dgm-col { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-width: 220px; }
+    .dgm-box { border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px 12px; background: var(--bg); min-width: 0; }
+    .dgm-box.sub { background: var(--bg-soft); border-color: var(--border); }
+    .dgm-box.solo { background: var(--accent-soft); border-color: var(--accent-line); }
+    .dgm-box.grow { flex: 1 1 0; }
+    .dgm-title { font-size: .86rem; font-weight: 600; margin: 0 0 4px; color: var(--text); }
+    .dgm-sub { font-size: .74rem; color: var(--text-muted); margin: 0; line-height: 1.6; }
+    .dgm-arrow { text-align: center; color: var(--accent); font-size: .95rem; line-height: 1; padding: 6px 0; }
+    .dgm-arrow span { font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; color: var(--text-faint); }
+    .flow { display: flex; flex-direction: column; }
+    .flow-step { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--bg-soft); padding: 10px 12px; }
+    .flow-n { font-family: var(--font-mono); font-size: .7rem; color: var(--link); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 4px; padding: 2px 6px; flex: none; margin-top: 1px; }
+    .dgm-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .dgm-tag { font-family: var(--font-mono); font-size: .66rem; color: var(--link); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 999px; padding: 2px 9px; }
+    .stat-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .stat { flex: 1 1 0; min-width: 120px; border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px 12px; background: var(--bg); }
+    .stat b { display: block; font-family: var(--font-mono); font-size: 1.25rem; color: var(--accent); line-height: 1.2; }
+    .stat span { font-size: .7rem; color: var(--text-muted); }
+    .note { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; padding: 10px 14px; font-size: .86rem; margin: 16px 0; }
+    .note p { margin: 0; }
+    .back-arrow { text-align: center; color: var(--text-muted); font-family: var(--font-mono); font-size: .66rem; letter-spacing: .08em; margin: 6px 0 0; }
+    .vs { display: flex; gap: 14px; flex-wrap: wrap; }
+    .vs .dgm-col { flex: 1 1 0; min-width: 250px; }
+    .vs-badge { font-family: var(--font-mono); font-size: .64rem; font-weight: 700; letter-spacing: .12em; border-radius: 999px; padding: 2px 10px; display: inline-block; margin-bottom: 8px; }
+    .vs-badge.a { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+    .vs-badge.b { background: #e9f7ef; color: #1f7a4d; border: 1px solid #bfe6cf; }
+    .bad { color: #b34040; }
+    .good { color: #1f7a4d; }
+  </style>
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <div class="container">
+    <div class="page-grid">
+      <div id="site-sidebar"></div>
+
+      <main class="content">
+        <h1>
+          <span data-lang="zh">对话式建模：用 Claude Code + Blender，两天做出三个 3D 资产</span>
+          <span data-lang="en" hidden>Conversational 3D Modeling: Three Assets in Two Days with Claude Code + Blender</span>
+        </h1>
+        <p class="page-meta">
+          <span data-lang="zh">2026年12月25日 · AI Agent · Claude Code · 3D 建模</span>
+          <span data-lang="en" hidden>Dec 25, 2026 · AI Agent · Claude Code · 3D Modeling</span>
+        </p>
+
+        <!-- ==================== ZH ==================== -->
+        <div data-lang="zh">
+
+          <p>「帮我做一个布偶猫的模型。」——对着一台装了 Blender 的电脑说出这句话，几分钟后屏幕上会渲染出一只蓝双色、毛发蓬松的坐姿小猫。</p>
+
+          <p>这不是概念演示。过去两天，我用这套方法做了三个 3D 资产：一只布偶猫、一个会走路的数字孪生行人、一辆带采集设备的智驾路采车。<strong>全程我没有亲手建过任何一个面，所做的只是三件事：提需求、看图、拍板。</strong></p>
+
+          <p>这篇文章面向没有 3D 基础的普通读者，讲清楚三件事：这套「对话式建模」是怎么转起来的；三个资产各自踩了什么坑、说明了什么；如果你想试，需要准备什么。</p>
+
+          <div class="stat-row">
+            <div class="stat"><b>2 天</b><span>实际投入（含返工与失败重试）</span></div>
+            <div class="stat"><b>3 个</b><span>可交付资产（.blend 源工程 + GLB）</span></div>
+            <div class="stat"><b>62 个</b><span>配方脚本 · 约 9,400 行</span></div>
+            <div class="stat"><b>183 次</b><span>AI 向 Blender 下发执行</span></div>
+            <div class="stat"><b>66 张</b><span>渲染图与对照板</span></div>
+          </div>
+
+          <h2>一、先看懂几个名词</h2>
+
+          <p>整套方案只有四个角色，每个都能用大白话讲清楚：</p>
+
+          <table>
+            <thead>
+              <tr><th>名词</th><th>一句话解释</th><th>打个比方</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>MCP</strong></td><td>AI 调用外部软件的「标准插座」：软件提供一个服务端口，AI 就能把「手」伸进去操作</td><td>手和眼睛</td></tr>
+              <tr><td><strong>Blender MCP 插件</strong></td><td>装在 Blender 里的那一端，开着本机端口（9876）等命令，收到就执行</td><td>真正干活的手</td></tr>
+              <tr><td><strong>Skill（技能）</strong></td><td>写给 AI 看的「操作手册 + 质检规范」，规定流程、底线、验收标准</td><td>施工手册和质检标准</td></tr>
+              <tr><td><strong>脚本（配方）</strong></td><td>参数化的建模步骤文件——AI 写在磁盘上的 .py「菜谱」，可反复重跑</td><td>菜谱</td></tr>
+              <tr><td><strong>任务卡（日志）</strong></td><td>当前阶段、最近批准版、失败项的唯一入口，防止「做到哪了」没人说得清</td><td>施工日志 + 验收单</td></tr>
+            </tbody>
+          </table>
+
+          <p>顺带认识几个 3D 圈的词，本文只用到这些：</p>
+
+          <table>
+            <thead>
+              <tr><th>3D 术语</th><th>一句话解释</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>.blend</td><td>Blender 的工程文件——所有可继续编辑的「源文件」</td></tr>
+              <tr><td>GLB</td><td>通用的 3D 发布格式：一个文件装下模型、贴图和动画，可直接放进网页 / 引擎 / 大屏</td></tr>
+              <tr><td>高模 / 低模</td><td>精细的「雕刻版」和轻量的「出版版」：高模保细节，低模保性能（本项目 14.6 万面减到 4.4 万面）</td></tr>
+              <tr><td>UV</td><td>把 3D 表面「裁开摊平」成 2D 图纸，贴图才能贴得准；图纸排得越紧凑，利用率越高</td></tr>
+              <tr><td>烘焙</td><td>把复杂光影预先「烤」进贴图，让模型在性能有限的场景里也显得真实</td></tr>
+              <tr><td>PBR</td><td>一套「物理正确」的材质规范（颜色 / 粗糙度 / 金属度…），让车漆是车漆、橡胶是橡胶</td></tr>
+            </tbody>
+          </table>
+
+          <h2>二、对话式建模是怎么转起来的</h2>
+
+          <p>三个关键认知，看懂就可以理解全案：</p>
+
+          <p><strong>认知一：AI 不在对话框里「贴代码」。</strong>它把建模逻辑写成磁盘上的配方文件，再通过本机端口（9876）把配方注入<strong>正在运行的 Blender</strong> 里执行。建模、渲染、烘焙都是 Blender 真实发生的操作，AI 只是「隔着桥」下达指令。</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 01 · <b>对话式建模闭环</b> / The conversational modeling loop</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">1</span><div><p class="dgm-title">你：说需求 / 看图反馈 / 拍板</p><p class="dgm-sub">全程只说人话——「蓬松度增加一点」「眼睛太圆了」「通过，继续」</p></div></div>
+              <div class="flow-step"><span class="flow-n">2</span><div><p class="dgm-title">Claude Code：读技能手册 → 写配方脚本（落盘）</p><p class="dgm-sub">脚本存在磁盘上，可重跑、可修改、可版本管理——像菜谱，不是一次性口令</p></div></div>
+              <div class="flow-step"><span class="flow-n">3</span><div><p class="dgm-title">MCP 桥（本机 9876）：把配方注入运行中的 Blender</p><p class="dgm-sub">JSON 指令发过去，Blender 在自己的主线程里真实执行</p></div></div>
+              <div class="flow-step"><span class="flow-n">4</span><div><p class="dgm-title">Blender：建模 → 灯光 → 相机 → 渲染出 PNG</p><p class="dgm-sub">所有几何、材质、渲染都发生在 Blender 里，产物是真正的工程文件</p></div></div>
+              <div class="flow-step"><span class="flow-n">5</span><div><p class="dgm-title">AI 看图自检 → 改配方 → 重跑（循环）</p><p class="dgm-sub">质量真正来源：AI 直接看渲染图找问题，不是盲改</p></div></div>
+              <div class="flow-step"><span class="flow-n">6</span><div><p class="dgm-title">你：在阶段门禁拍板 → 交付 .blend / .glb / 贴图</p><p class="dgm-sub">关键节点 AI 停下来问「通过吗」，你点头才进入下一阶段</p></div></div>
+            </div>
+            <p class="back-arrow">↺ 第 5 步是循环体：绝大多数执行调用都发生在「改一版 → 渲染 → 自检」里</p>
+          </div>
+
+          <p><strong>认知二：质量来自「看图闭环」。</strong>AI 渲染出图后会自己看图（多模态），指出「积尘太重」「贴花太小」「玻璃反光太亮」，然后改配方、重跑、再看。<strong>不是一次写对，而是每次都看结果再改。</strong>183 次执行调用里，绝大多数是这种循环。</p>
+
+          <p><strong>认知三：你不是旁观者，是验收人。</strong>复杂资产会走「阶段门禁」：AI 在关键节点停下来，摆出渲染图和对照板，让你明确选择「通过 / 修改 / 暂停」。这保证 AI 不会闷头跑偏两天，你也不会最后才看到一个不符合预期的东西。</p>
+
+          <h2>三、三个故事</h2>
+
+          <table>
+            <thead>
+              <tr><th>#</th><th>资产</th><th>做法</th><th>一句话经验</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>蓝双色布偶猫</td><td>纯程序化建模 + 4 轮看图迭代</td><td>参数即开关，审美反馈分钟级一轮</td></tr>
+              <tr><td>2</td><td>数字孪生行人（写实 · 行走动画）</td><td>程序化到顶 → 换 MakeHuman 生态 + Mixamo 骨骼 + 真实贴图</td><td>撞到天花板就换工具，别加参数</td></tr>
+              <tr><td>3</td><td>智驾采集路采车</td><td>四阶段门禁流水线 + Python 合成 PBR 贴图</td><td>门禁让方向不跑偏，诚实记录让交付可信</td></tr>
+            </tbody>
+          </table>
+
+          <h3>故事一 · 布偶猫：把「蓬松一点」变成可调参数</h3>
+
+          <p>需求只有一句话。AI 用球体、圆锥这类基础形状拼出一只坐姿猫，五官、花纹、材质全部定义在配方里。接下来的迭代，就是普通用户和 AI 的日常：</p>
+
+          <ul>
+            <li>AI 自己对照参考照片，把猫改成了标准「蓝双色布偶」：鼻梁白色倒 V、眼周色块延伸到耳根、白爪、灰褐尾巴、冰蓝色眼睛；</li>
+            <li>你说「毛发蓬松度增加，现在太光滑了」→ AI 加了三层蓬松：表面程序化起伏、约 110 个半埋的圆润毛簇（脸颊、胸毛、裤脚、尾巴）、材质本身的毛绒质感；</li>
+            <li>你说「眼睛太圆了，有点假」→ 从正圆改成柔和横椭圆，高光从「玻璃弹珠」降为柔光。</li>
+          </ul>
+
+          <div class="note">
+            <p><strong>经验：程序化建模的强项是「参数即开关」。</strong>蓬松度、眼型、花色都是配方参数，改一轮重跑几分钟出图。审美这种「说不清楚但看得出来」的反馈，恰恰最适合这种分钟级的循环——你不需要会任何建模术语，只需要像提产品反馈一样说话。</p>
+          </div>
+
+          <h3>故事二 · 数字孪生行人：撞到天花板，就换工具</h3>
+
+          <p>需求：城市数字孪生大屏上用的行走行人——写实、现代女性、科技感穿搭。AI 的第一版是纯手工路线：自建人体网格、自建骨骼、24 帧行走循环，能跑能导出。但你一句「当前过于卡通」，宣判了这条路线的死刑。</p>
+
+          <p>正确的动作不是继续调参数，而是<strong>换底座</strong>：引入 MakeHuman 生态（MPFB2 插件）——真实人体拓扑、皮肤 / 眼睛 / 睫毛 / 头发 / 服装的真实贴图资产、52 骨的标准 Mixamo 骨骼；「科技感穿搭」则由 AI 自建配饰（半透明 AR 眼镜、发光腰带、膝下光带、发光鞋底），按骨骼名绑定随人体运动。行走动画的关键帧之间用「鞋底最低点」自动对齐地面，脚不穿地、也不悬空。</p>
+
+          <div class="note">
+            <p><strong>经验：AI 也会钻牛角尖。</strong>判断「该换工具了」的信号很朴素：你连续两轮给出同一维度的否定反馈。「加参数」和「换方案」是两个数量级的成本——产品经理的价值，恰恰是在门禁上把这一步指出来，而不是陪 AI 在死路上继续内卷。</p>
+          </div>
+
+          <h3>故事三 · 智驾采集车：一套带质检门禁的流水线</h3>
+
+          <p>需求一句话，没有原画、没有实车照片。这是三个资产里最复杂的，完整走了一遍四阶段流程：</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 02 · <b>四阶段门禁</b> / The four stage gates</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">S0</span><div><p class="dgm-title">阶段零 · 结构识别</p><p class="dgm-sub">没有参考图？AI 先画 2D 结构识别板（四视图 + 设备清单 + 截面）和参数清单，让你确认推断基线 —— 你点头，后面所有「像不像」才有共同标准</p></div></div>
+              <div class="flow-step"><span class="flow-n">S1</span><div><p class="dgm-title">阶段一 · 高模</p><p class="dgm-sub">480 个对象 / 14.6 万三角面的灰模，13 台审核相机出图 —— 你验收结构</p></div></div>
+              <div class="flow-step"><span class="flow-n">S2</span><div><p class="dgm-title">阶段二 · 低模 / UV / 烘焙</p><p class="dgm-sub">减面 70% 到 4.4 万面；UV 覆盖率 67.4%，低于 80% 目标 → 如实记为失败项；修复尝试失败 → 回退并记录</p></div></div>
+              <div class="flow-step"><span class="flow-n">S3</span><div><p class="dgm-title">阶段三 · 材质 / 贴花 / 交付</p><p class="dgm-sub">没有 Substance Painter，AI 用 Python 按 UV 合成全套 PBR 贴图；修复过的贴图明确标注，不冒充原始烘焙 —— 你知情后豁免失败项并授权交付</p></div></div>
+            </div>
+            <p class="back-arrow">每个门禁都有你的明确选择，口头授权也会原文留档</p>
+          </div>
+
+          <p>两个细节值得展开：</p>
+
+          <ul>
+            <li><strong>没有参考图，就不默默开做。</strong>AI 先把推断的车长 / 轴距 / 设备摆位画成示意板让你确认——这一步只花几十分钟，却决定了后面所有渲染「像不像」有没有裁判标准。</li>
+            <li><strong>失败项不洗白。</strong>UV 覆盖率 67.4%，没达到 80% 的目标，记录里就写「失败项：目标 / 实际 / 影响 / 下一步」；第一轮修复尝试把覆盖率越修越差，AI 立即回退并把失败参数原样留档；修复过的贴图在文件名里就标明是修复版。最后是你在知情的前提下明确豁免、授权交付——原话写进了验收记录。</li>
+          </ul>
+
+          <h2>四、说实话：它现在做不了什么</h2>
+
+          <p>这套方法不是万能的，边界要讲清楚：</p>
+
+          <ul>
+            <li><strong>UV 是自动化流水线的真瓶颈。</strong>自动拆边 + 上千个小部件，让贴图图纸的利用率卡在 67.4%（目标 80%）；这是目前最依赖人工经验的一环。</li>
+            <li><strong>贴图是「烤好的位图」，不是分层工程。</strong>没有 Substance Painter 那种可反复调整的分层材质，换涂装要重新合成一遍。工具缺口可以用通用计算补，但要如实标注，不能冒充专业产物。</li>
+            <li><strong>动画是原地循环。</strong>行人会走路，但在大屏 / 引擎里沿路线移动，需要业务侧自己推着角色走。</li>
+            <li><strong>布偶猫是「布偶公仔」手感。</strong>风格化可爱，不是真实毛发系统。</li>
+          </ul>
+
+          <div class="note">
+            <p><strong>为什么不用「生成式 3D」？</strong>生成的模型往往不可编辑、不可复查；而配方产出的模型每个面都可改、每个步骤可重跑、产物是标准工程文件。对要进生产环境的资产，「可控可改」比「一键生成」值钱得多。</p>
+          </div>
+
+          <h2>五、想试试？你需要准备什么</h2>
+
+          <table>
+            <thead>
+              <tr><th>准备项</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Blender 5.2 LTS</td><td>免费开源，唯一需要安装的「宿主」软件</td></tr>
+              <tr><td>MCP for Blender 插件</td><td>装进 Blender 并开启监听（默认本机 9876 端口）</td></tr>
+              <tr><td>Claude Code</td><td>AI 的「大脑 + 手」，负责读手册、写配方、看图、问你</td></tr>
+              <tr><td>（可选）MakeHuman 资产包</td><td>只有做写实人形才需要；CC0 许可，可商用</td></tr>
+            </tbody>
+          </table>
+
+          <p>十分钟热身路径：</p>
+
+          <ol>
+            <li>启动 Blender，开启 MCP 插件，确认端口监听中；</li>
+            <li>让 AI 做一次连通性探测（ping 一下场景信息），<strong>先验证通道，再干活</strong>；</li>
+            <li>用一句话提需求，让 AI 写出第一版配方并执行、渲染；</li>
+            <li>像提产品反馈一样看图说话，循环几轮；</li>
+            <li>要求 AI 落盘交付：<strong>必须显式保存</strong>，并用一个独立进程重新打开文件确认能用的。</li>
+          </ol>
+
+          <div class="note">
+            <p><strong>安全提示：</strong>9876 这座桥等价于「允许 AI 在本机 Blender 里执行任意代码」。只在本机使用，不要在不可信网络开放；跑「清场型」脚本前，先保存 Blender 里未保存的工作。</p>
+          </div>
+
+          <h2>六、这套方法不止能建模</h2>
+
+          <p>把流程抽象出来，是一条通用的 AI 交付流水线：<strong>需求 → 配方 → 执行 → 看结果 → 门禁验收</strong>。本项目沉淀的五条工作规范，换个领域照样成立：</p>
+
+          <ol>
+            <li><strong>一个当前入口。</strong>任务卡只写「现在做到哪 / 最近批准版 / 失败项」；历史另放。任何时刻被问「做到哪了」，一句话就能答。</li>
+            <li><strong>阶段门禁。</strong>关键节点必须让用户明确选「通过 / 修改 / 暂停」，口头授权也要原文留档。</li>
+            <li><strong>看图才算验收。</strong>面数、耗时、覆盖率这些数字只是证据之一，必须打开渲染图亲眼看。</li>
+            <li><strong>产物可重开。</strong>「保存成功」≠「文件可用」——保存后换一个干净进程重新打开核验，才敢说交付。</li>
+            <li><strong>如实记录失败。</strong>失败项写清楚「目标 / 实际 / 影响 / 下一步」，不把失败改写成通过；豁免必须知情。</li>
+          </ol>
+
+          <p>这套纪律对产品经理并不陌生：PRD 就是「配方」，数据看板就是「渲染图」，评审会就是「门禁」。变化的是执行者从人换成了 AI，不变的是<strong>把需求说清楚、在关键处拍板、对失败诚实</strong>这三件只有人能做的事。</p>
+
+          <h2>结语</h2>
+
+          <p>对话式建模的本质，不是「AI 替你建模」，而是「AI 当乙方、你当甲方」：AI 负责把建模逻辑写成可重跑的配方、真实执行、看图自检；你负责提需求、给审美反馈、在门禁处拍板。</p>
+
+          <p>两天、三个资产、零建模代码——工具把 3D 制作的门槛降到了「会描述 + 会验收」。真正稀缺的，从来不是软件操作技能，而是那双知道「哪里不对」的眼睛，和那份敢于在记录里写下「这一项没达标」的诚实。</p>
+
+        </div>
+
+        <!-- ==================== EN ==================== -->
+        <div data-lang="en" hidden>
+
+          <p>"Build me a ragdoll cat model." — Say that to a computer running Blender, and a few minutes later the screen shows a seated, fluffy, blue-bicolor kitten.</p>
+
+          <p>This is not a concept demo. Over the past two days, I used this method to produce three 3D assets: a ragdoll cat, a walking digital-twin pedestrian, and an autonomous-driving road-survey vehicle with its full sensor payload. <strong>I never modeled a single face by hand — everything I did came down to three activities: stating requirements, reviewing images, and approving at gates.</strong></p>
+
+          <p>This article is written for readers with zero 3D background. It covers three things: how this "conversational modeling" loop actually works; what the three assets taught us (including what went wrong); and what you need if you want to try it yourself.</p>
+
+          <div class="stat-row">
+            <div class="stat"><b>2 days</b><span>actual effort (including rework and failed retries)</span></div>
+            <div class="stat"><b>3</b><span>deliverable assets (.blend source projects + GLB)</span></div>
+            <div class="stat"><b>62</b><span>build scripts · ~9,400 lines</span></div>
+            <div class="stat"><b>183</b><span>executions dispatched into Blender</span></div>
+            <div class="stat"><b>66</b><span>renders and comparison sheets</span></div>
+          </div>
+
+          <h2>1. The Vocabulary, in Plain Language</h2>
+
+          <p>The whole setup has four roles, each explainable in one sentence:</p>
+
+          <table>
+            <thead>
+              <tr><th>Term</th><th>One-line explanation</th><th>Analogy</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>MCP</strong></td><td>A "standard socket" for AI to control external software: the software exposes a service port, and AI can reach in and operate</td><td>Hands and eyes</td></tr>
+              <tr><td><strong>Blender MCP add-on</strong></td><td>The end installed inside Blender; it listens on a local port (9876) and executes whatever arrives</td><td>The working hand</td></tr>
+              <tr><td><strong>Skill</strong></td><td>A "manual + QC spec" written for the AI: the process, the bottom lines, the acceptance criteria</td><td>Construction manual and quality standard</td></tr>
+              <tr><td><strong>Script (recipe)</strong></td><td>Parameterized build steps written to disk as .py "recipe" files that can be re-run at will</td><td>A recipe</td></tr>
+              <tr><td><strong>Task card (log)</strong></td><td>The single entry point for "current stage / latest approved version / open failures" — so "where are we?" always has an answer</td><td>Construction log + acceptance sheet</td></tr>
+            </tbody>
+          </table>
+
+          <p>A few 3D terms worth knowing — that's all this article uses:</p>
+
+          <table>
+            <thead>
+              <tr><th>3D term</th><th>One-line explanation</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>.blend</td><td>Blender's project file — the editable "source" everything continues from</td></tr>
+              <tr><td>GLB</td><td>The universal 3D publishing format: model, textures, and animation in one file, ready for web / engine / dashboard use</td></tr>
+              <tr><td>High-poly / low-poly</td><td>The detailed "sculpt" and the lightweight "print" — detail vs performance (here: 146k faces reduced to 44k)</td></tr>
+              <tr><td>UV</td><td>Unwrapping a 3D surface into a flat 2D sheet so textures land correctly; tighter packing means better sheet usage</td></tr>
+              <tr><td>Baking</td><td>Pre-cooking complex lighting into textures so a model still looks real where performance is tight</td></tr>
+              <tr><td>PBR</td><td>A physically-based material spec (color / roughness / metalness…) so paint reads as paint and rubber as rubber</td></tr>
+            </tbody>
+          </table>
+
+          <h2>2. How the Loop Actually Works</h2>
+
+          <p>Three key ideas explain the whole scheme:</p>
+
+          <p><strong>Idea one: the AI doesn't paste code into a chat box.</strong> It writes the modeling logic as recipe files on disk, then injects them through a local port (9876) into a <strong>running Blender</strong>. The modeling, rendering, and baking all genuinely happen inside Blender; the AI just issues commands across the bridge.</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 01 · <b>The conversational modeling loop</b> / 对话式建模闭环</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">1</span><div><p class="dgm-title">You: state needs / review images / approve</p><p class="dgm-sub">Plain language only — "make the fur fluffier," "the eyes are too round," "approved, continue"</p></div></div>
+              <div class="flow-step"><span class="flow-n">2</span><div><p class="dgm-title">Claude Code: read the skill manual → write build scripts (to disk)</p><p class="dgm-sub">Scripts live on disk, re-runnable, editable, version-controlled — recipes, not one-off incantations</p></div></div>
+              <div class="flow-step"><span class="flow-n">3</span><div><p class="dgm-title">MCP bridge (local port 9876): inject the recipe into the running Blender</p><p class="dgm-sub">JSON command goes over; Blender executes it on its own main thread</p></div></div>
+              <div class="flow-step"><span class="flow-n">4</span><div><p class="dgm-title">Blender: model → light → camera → render PNG</p><p class="dgm-sub">All geometry, materials, and rendering happen in Blender; outputs are real project files</p></div></div>
+              <div class="flow-step"><span class="flow-n">5</span><div><p class="dgm-title">AI reviews its own render → edits the recipe → re-runs (loop)</p><p class="dgm-sub">Where quality actually comes from: the AI looks at the images — no blind guessing</p></div></div>
+              <div class="flow-step"><span class="flow-n">6</span><div><p class="dgm-title">You: approve at stage gates → deliver .blend / .glb / textures</p><p class="dgm-sub">At key checkpoints the AI stops and asks "approved?" — nothing advances without your nod</p></div></div>
+            </div>
+            <p class="back-arrow">↺ Step 5 is the loop body: most of the 183 executions were "edit → render → self-review" cycles</p>
+          </div>
+
+          <p><strong>Idea two: quality comes from the "look-at-the-image" loop.</strong> After rendering, the AI reviews its own PNG (multimodal), flags "dust too heavy," "decals too small," "glass too reflective," then edits, re-runs, and looks again. <strong>It's never right on the first write — it's right after looking at the result each time.</strong> The vast majority of the 183 executions were exactly that loop.</p>
+
+          <p><strong>Idea three: you are not a bystander; you are the acceptor.</strong> Complex assets go through <strong>stage gates</strong>: the AI stops at key checkpoints, presents renders and comparison sheets, and asks you to explicitly choose "approve / revise / pause." That's what keeps the AI from drifting off-course for two days — and keeps you from seeing a mismatched result only at the end.</p>
+
+          <h2>3. Three Stories</h2>
+
+          <table>
+            <thead>
+              <tr><th>#</th><th>Asset</th><th>Approach</th><th>Lesson in one line</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>Blue-bicolor ragdoll cat</td><td>Pure procedural modeling + 4 rounds of visual iteration</td><td>Parameters are switches; aesthetic feedback cycles in minutes</td></tr>
+              <tr><td>2</td><td>Digital-twin pedestrian (realistic, walking)</td><td>Procedural hit its ceiling → switched to the MakeHuman ecosystem + Mixamo rig + real textures</td><td>When you hit the ceiling, change tools — don't add parameters</td></tr>
+              <tr><td>3</td><td>Autonomous-driving survey vehicle</td><td>Four-gate pipeline + Python-synthesized PBR textures</td><td>Gates keep direction honest; honest records keep delivery trustworthy</td></tr>
+            </tbody>
+          </table>
+
+          <h3>Story One · The Ragdoll Cat: Turning "Fluffier" into a Parameter</h3>
+
+          <p>The requirement was one sentence. The AI assembled a seated cat from primitives — spheres and cones — with the face, coat pattern, and materials all defined in the recipe. The iterations that followed are what everyday use looks like:</p>
+
+          <ul>
+            <li>The AI cross-checked reference photos on its own and restyled the cat into a proper blue-bicolor ragdoll: white inverted-V blaze, eye patches running to the ears, white paws, gray-brown tail, ice-blue eyes;</li>
+            <li>You said "the fur is too smooth — add fluffiness" → the AI layered three kinds of fluff: procedural surface displacement, ~110 semi-embedded rounded fur tufts (cheeks, chest, leg cuffs, tail), and fuzziness in the material itself;</li>
+            <li>You said "the eyes are too round, a bit fake" → softened to horizontal ellipses and turned the specular highlight from "glass marble" into a soft sheen.</li>
+          </ul>
+
+          <div class="note">
+            <p><strong>Lesson: procedural modeling's strength is "parameters are switches."</strong> Fluffiness, eye shape, coat pattern — all recipe parameters; one re-run takes minutes. Aesthetic feedback — the kind you can't quite articulate but instantly see — fits this minute-scale loop perfectly. You need zero modeling vocabulary; you just give product-style feedback.</p>
+          </div>
+
+          <h3>Story Two · The Digital-Twin Pedestrian: Hit the Ceiling, Change Tools</h3>
+
+          <p>The requirement: a walking pedestrian for a digital-twin dashboard — realistic, modern woman, techwear styling. The AI's first version was fully handmade: self-built body mesh, self-built skeleton, a 24-frame walk cycle. It ran and exported fine — until your one comment, "too cartoonish," sentenced the whole route.</p>
+
+          <p>The right move was not another round of tuning but a <strong>change of foundation</strong>: bring in the MakeHuman ecosystem (the MPFB2 add-on) — real human topology, real texture assets for skin / eyes / lashes / hair / clothing, and the standard 52-bone Mixamo rig. The "techwear" accessories (translucent AR glasses, glowing belt, under-knee light bands, glowing soles) were built by the AI and bound to the skeleton so they move with the body. The walk cycle aligns each keyframe to the ground via the lowest point of the shoe sole — feet never sink in or float.</p>
+
+          <div class="note">
+            <p><strong>Lesson: AI gets tunnel-visioned too.</strong> The signal for "change tools now" is disarmingly simple: you've given the same dimension of negative feedback twice in a row. "Tuning parameters" and "switching approaches" differ by an order of magnitude in cost — and a PM's real value at the gate is to call that switch, not to keep grinding a dead end alongside the AI.</p>
+          </div>
+
+          <h3>Story Three · The Survey Vehicle: A Pipeline with QC Gates</h3>
+
+          <p>The requirement was one sentence — no concept art, no photos of a real car. This was the most complex of the three and ran the full four-stage process:</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 02 · <b>The four stage gates</b> / 四阶段门禁</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">S0</span><div><p class="dgm-title">Stage 0 · Structure recognition</p><p class="dgm-sub">No reference images? The AI draws 2D recognition boards (four views + equipment list + sections) and a parameter sheet for you to approve the inferred baseline — from then on, "does it look right" has a shared standard</p></div></div>
+              <div class="flow-step"><span class="flow-n">S1</span><div><p class="dgm-title">Stage 1 · High-poly model</p><p class="dgm-sub">A 480-object / 146k-triangle clay model, rendered from 13 review cameras — you accept the structure</p></div></div>
+              <div class="flow-step"><span class="flow-n">S2</span><div><p class="dgm-title">Stage 2 · Low-poly / UV / baking</p><p class="dgm-sub">Faces cut 70% to 44k; UV coverage 67.4% vs the 80% target → recorded as a failure; the first fix attempt made it worse → rolled back and documented</p></div></div>
+              <div class="flow-step"><span class="flow-n">S3</span><div><p class="dgm-title">Stage 3 · Materials / decals / delivery</p><p class="dgm-sub">No Substance Painter — the AI synthesized the full PBR texture set in Python against the UVs; repaired textures are explicitly labeled, never passed off as original bakes — you waive the known failures and authorize delivery</p></div></div>
+            </div>
+            <p class="back-arrow">Every gate ends with your explicit choice; verbal approvals are archived verbatim</p>
+          </div>
+
+          <p>Two details deserve the spotlight:</p>
+
+          <ul>
+            <li><strong>No reference image? Don't start silently.</strong> The AI first drew the inferred proportions, wheelbase, and equipment layout into schematic boards for your confirmation. That step took minutes and gave every later render a referee.</li>
+            <li><strong>Failures don't get laundered.</strong> UV coverage hit 67.4% against an 80% target, so the record says "failure: target / actual / impact / next step"; when the first repair attempt made coverage worse, the AI rolled back immediately and logged the failed parameters; repaired textures are labeled as repaired in their file names. Delivery happened only after you, fully informed, explicitly waived the failure and authorized it — with your words quoted in the acceptance record.</li>
+          </ul>
+
+          <h2>4. Honesty Section: What It Can't Do (Yet)</h2>
+
+          <p>This method is not magic. The boundaries, stated plainly:</p>
+
+          <ul>
+            <li><strong>UV is the real bottleneck of the automated pipeline.</strong> Auto-seams plus thousands of small parts pinned texture-sheet usage at 67.4% (target 80%) — the step that most still needs human craft.</li>
+            <li><strong>Textures are baked bitmaps, not layered projects.</strong> Without Substance Painter's re-adjustable layered materials, a repaint means re-synthesizing. Generic computation can fill tool gaps, but the output must be labeled for what it is.</li>
+            <li><strong>The animation is an in-place loop.</strong> The pedestrian walks, but moving along a route in an engine / dashboard is left to the business side.</li>
+            <li><strong>The cat is a stylized plush toy.</strong> Charming, but not a real fur simulation.</li>
+          </ul>
+
+          <div class="note">
+            <p><strong>Why not "generative 3D"?</strong> Generated meshes are often uneditable and unauditable; recipe-built models are editable face by face, re-runnable step by step, and delivered as standard project files. For production-bound assets, "controllable and correctable" beats "one-click generated" by a wide margin.</p>
+          </div>
+
+          <h2>5. Want to Try It? What You Need</h2>
+
+          <table>
+            <thead>
+              <tr><th>Prerequisite</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Blender 5.2 LTS</td><td>Free and open source — the only "host" application you install</td></tr>
+              <tr><td>MCP for Blender add-on</td><td>Installed into Blender and listening (local port 9876 by default)</td></tr>
+              <tr><td>Claude Code</td><td>The AI "brain + hands": reads the manual, writes recipes, reviews images, asks you</td></tr>
+              <tr><td>(Optional) MakeHuman asset pack</td><td>Only for realistic human characters; CC0 license, commercial-use OK</td></tr>
+            </tbody>
+          </table>
+
+          <p>A ten-minute warm-up path:</p>
+
+          <ol>
+            <li>Start Blender, enable the MCP add-on, confirm it's listening;</li>
+            <li>Have the AI run a connectivity probe (ping the scene info) — <strong>verify the channel before working</strong>;</li>
+            <li>State the requirement in one sentence; let the AI write, run, and render the first recipe;</li>
+            <li>Give product-style feedback on the renders and loop a few rounds;</li>
+            <li>Ask for delivery on disk: <strong>an explicit save is mandatory</strong>, and a separate process should re-open the file to confirm it actually works.</li>
+          </ol>
+
+          <div class="note">
+            <p><strong>Security note:</strong> the 9876 bridge is equivalent to "allowing the AI to execute arbitrary code in your local Blender." Use it locally only; never expose it to untrusted networks; and save any unsaved work before running scene-wiping scripts.</p>
+          </div>
+
+          <h2>6. This Method Isn't Just for Modeling</h2>
+
+          <p>Abstract the flow and you get a general AI delivery pipeline: <strong>requirement → recipe → execution → review → gate</strong>. The five working rules this project settled on transfer to any domain:</p>
+
+          <ol>
+            <li><strong>One live entry point.</strong> The task card holds only "current stage / latest approved version / open failures"; history goes elsewhere. "Where are we?" always has a one-sentence answer.</li>
+            <li><strong>Stage gates.</strong> At key checkpoints the user must explicitly choose "approve / revise / pause," and verbal approvals are archived verbatim.</li>
+            <li><strong>Acceptance means looking.</strong> Counts, timings, coverage — those are evidence, not acceptance. Open the render and actually look.</li>
+            <li><strong>Artifacts must re-open.</strong> "Save succeeded" ≠ "file works." Re-open in a clean process before calling it delivered.</li>
+            <li><strong>Record failures honestly.</strong> Every failure states "target / actual / impact / next step." Never rewrite a failure into a pass; waivers must be informed.</li>
+          </ol>
+
+          <p>None of this should feel foreign to a PM: a PRD is the "recipe," the analytics dashboard is the "render," the review meeting is the "gate." What changed is that the executor is now an AI. What didn't change: <strong>stating requirements clearly, deciding at the gates, and being honest about failure</strong> — the three things only humans do.</p>
+
+          <h2>Closing</h2>
+
+          <p>Conversational modeling is not "AI models instead of you." It's "AI as the vendor, you as the client": the AI turns modeling logic into re-runnable recipes, executes them for real, and reviews its own renders; you state the need, give aesthetic feedback, and approve at the gates.</p>
+
+          <p>Two days, three assets, zero hand-written modeling code — the tools have dropped the barrier to 3D creation down to "can describe + can accept." What remains scarce was never software skill. It's the eye that knows what's wrong, and the honesty to write "this one didn't meet the bar" in the record.</p>
+
+        </div>
+
+        <nav class="post-nav">
+          <div>
+            <a href="../blog.html">
+              <span data-lang="zh">← 返回博客</span>
+              <span data-lang="en" hidden>← Back to blog</span>
+            </a>
+          </div>
+        </nav>
+      </main>
+    </div>
+  </div>
+
+  <div id="site-footer"></div>
+  <script src="../assets/js/site-config.js"></script>
+  <script src="../assets/js/main.js"></script>
+</body>
+</html>

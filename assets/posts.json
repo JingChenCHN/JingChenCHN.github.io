@@ -1,5 +1,24 @@
 [
   {
+    "title": "Conversational 3D Modeling: Three Assets in Two Days with Claude Code + Blender",
+    "title_zh": "对话式建模：用 Claude Code + Blender，两天做出三个 3D 资产",
+    "slug": "conversational-3d-modeling",
+    "date": "2026-12-25",
+    "tags": [
+      "AI Agent",
+      "Claude Code",
+      "3D Modeling"
+    ],
+    "tags_zh": [
+      "AI Agent",
+      "Claude Code",
+      "3D 建模"
+    ],
+    "excerpt": "No 3D background needed. From a PM's view, this post explains conversational 3D modeling in plain language: Claude Code writes parameterized build scripts, injects them into a running Blender through an MCP bridge, renders previews and self-reviews the images, while you approve at stage gates. Three assets shipped in two days — a ragdoll cat, a digital-twin pedestrian, and an autonomous-driving survey vehicle — plus a glossary, a working method, and hard-won lessons.",
+    "excerpt_zh": "不需要 3D 基础，也能让 AI 帮你做 3D 模型？本文以产品经理视角、用大白话拆解「对话式建模」：Claude Code 把建模逻辑写成配方脚本，经 MCP 桥注入运行中的 Blender 执行，渲染出图后 AI 自己看图迭代，你在关键节点拍板验收。两天做出布偶猫、数字孪生行人与智驾采集车三个资产，附名词小词典、方法论与踩坑经验。",
+    "file": "blog/conversational-3d-modeling.html"
+  },
+  {
     "title": "From 2D to 3D: A Low-Cost Blueprint for Turning a 2D Web Map into a 3D City",
     "title_zh": "从二维到三维：一套低成本的城市级地图 3D 升级路线",
     "slug": "low-cost-2d-to-3d-city",

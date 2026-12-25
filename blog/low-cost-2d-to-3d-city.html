@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>从二维到三维：一套低成本的城市级地图 3D 升级路线</title>
+  <meta name="description" content="已有二维矢量地图，想要 3D 城市？本文给一条不采购数据、不买建模资产、不重建交互的低成本升级路线：把 2D SDK 当数据网关、复刻 GL 相机模型做同构联动、用合并几何压住 Draw Call、用程序化着色器替代资产堆砌，并给出五形态升级路线图与一份踩坑清单。 / Already have a 2D vector map and need a 3D city? This post lays out a low-cost upgrade path that buys no data, no models, and rebuilds no interactions: treat the 2D SDK as a data gateway, replicate the GL camera model for isomorphic dual-view sync, keep Draw Calls flat with merged geometry, and replace asset-heavy pipelines with procedural shaders — plus a five-stage product roadmap and a battle-tested pitfall list." />
+  <link rel="icon" href="../assets/img/avatar.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="../assets/css/style.css" />
+  <style>
+    /* ---- article diagrams (blueprint palette, scoped to this page) ---- */
+    .dgm { margin: 22px 0 30px; overflow-x: auto; }
+    .dgm-cap { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 10px; }
+    .dgm-cap b { color: var(--accent); font-weight: 600; }
+    .dgm-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+    .dgm-col { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-width: 220px; }
+    .dgm-box { border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px 12px; background: var(--bg); min-width: 0; }
+    .dgm-box.sub { background: var(--bg-soft); border-color: var(--border); }
+    .dgm-box.solo { background: var(--accent-soft); border-color: var(--accent-line); }
+    .dgm-box.grow { flex: 1 1 0; }
+    .dgm-title { font-size: .86rem; font-weight: 600; margin: 0 0 4px; color: var(--text); }
+    .dgm-sub { font-size: .74rem; color: var(--text-muted); margin: 0; line-height: 1.6; }
+    .dgm-arrow { text-align: center; color: var(--accent); font-size: .95rem; line-height: 1; padding: 6px 0; }
+    .dgm-arrow span { font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; color: var(--text-faint); }
+    .flow { display: flex; flex-direction: column; }
+    .flow-step { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--bg-soft); padding: 10px 12px; }
+    .flow-n { font-family: var(--font-mono); font-size: .7rem; color: var(--link); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 4px; padding: 2px 6px; flex: none; margin-top: 1px; }
+    .dgm-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .dgm-tag { font-family: var(--font-mono); font-size: .66rem; color: var(--link); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 999px; padding: 2px 9px; }
+    .stat-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .stat { flex: 1 1 0; min-width: 120px; border: 1px solid var(--border-strong); border-radius: 6px; padding: 10px 12px; background: var(--bg); }
+    .stat b { display: block; font-family: var(--font-mono); font-size: 1.25rem; color: var(--accent); line-height: 1.2; }
+    .stat span { font-size: .7rem; color: var(--text-muted); }
+    .note { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; padding: 10px 14px; font-size: .86rem; margin: 16px 0; }
+    .note p { margin: 0; }
+    .back-arrow { text-align: center; color: var(--text-muted); font-family: var(--font-mono); font-size: .66rem; letter-spacing: .08em; margin: 6px 0 0; }
+    .vs { display: flex; gap: 14px; flex-wrap: wrap; }
+    .vs .dgm-col { flex: 1 1 0; min-width: 250px; }
+    .vs-badge { font-family: var(--font-mono); font-size: .64rem; font-weight: 700; letter-spacing: .12em; border-radius: 999px; padding: 2px 10px; display: inline-block; margin-bottom: 8px; }
+    .vs-badge.a { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+    .vs-badge.b { background: #e9f7ef; color: #1f7a4d; border: 1px solid #bfe6cf; }
+    .bad { color: #b34040; }
+    .good { color: #1f7a4d; }
+  </style>
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <div class="container">
+    <div class="page-grid">
+      <div id="site-sidebar"></div>
+
+      <main class="content">
+        <h1>
+          <span data-lang="zh">从二维到三维：一套低成本的城市级地图 3D 升级路线</span>
+          <span data-lang="en" hidden>From 2D to 3D: A Low-Cost Blueprint for Turning a 2D Web Map into a 3D City</span>
+        </h1>
+        <p class="page-meta">
+          <span data-lang="zh">2026年12月25日 · 地图引擎 · 三维可视化</span>
+          <span data-lang="en" hidden>Dec 25, 2026 · Map Engine · 3D Visualization</span>
+        </p>
+
+        <!-- ==================== ZH ==================== -->
+        <div data-lang="zh">
+
+          <p>你手上有一套跑得很稳的二维矢量地图应用：底图、搜索、路线、量测、业务图层都在 2D 上落得好好的。然后需求来了——「我们要个 3D 的」。</p>
+
+          <p>最近我们把一套城市级 2D 矢量地图升级成了 3D 城市：全流程<strong>没有采购一份数据、没有购买一个模型资产、没有重写一条既有交互</strong>，最终长出了五个产品形态（双屏对比、全屏 3D 城市、单栋分层分户模型、WebGPU 后端、行业沙盘），每个形态都配了自动化验证。这篇文章把这条「低成本 2D→3D」路线完整拆给你。</p>
+
+          <h2>一、摆在面前的三条路</h2>
+
+          <p>「要 3D」通常意味着三个选项，成本结构完全不同：</p>
+
+          <table>
+            <thead>
+              <tr><th>路线</th><th>做法</th><th>成本结构</th><th>主要问题</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>A. 采购三维底图</td><td>接入服务商的 3D 瓦片 / 白模产品</td><td>按量、按面积持续计费</td><td>样式受制于人，业务图层难定制，城市级范围费用可观</td></tr>
+              <tr><td>B. 人工建模 + 三维引擎</td><td>建模团队生产白模 / 精模，进传统三维 GIS 或游戏引擎</td><td>建模费 + 生产周期 + 引擎授权</td><td>城市级范围成本爆炸，数据更新永远滞后于真实城市</td></tr>
+              <tr><td>C. 自建轻量 3D 层</td><td>2D 矢量 SDK 继续做数据底座，上层加一层自研 WebGL 3D 引擎</td><td>投入集中在渲染层与相机层</td><td>有一次性技术门槛：相机数学、几何管线、着色器</td></tr>
+            </tbody>
+          </table>
+
+          <p>我们选了路线 C，核心判断是一句话：</p>
+
+          <div class="note">
+            <p><strong>不重建数据、不重建交互、不购买资产——把全部投入集中在「渲染层」和「相机层」这两件真正的新事情上。</strong></p>
+          </div>
+
+          <h2>二、总原则：三个「不重建」</h2>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 01 · <b>低成本的三个支柱</b> / The three pillars of "low cost"</p>
+            <div class="dgm-row">
+              <div class="dgm-box solo grow"><p class="dgm-title">① 数据不重建</p><p class="dgm-sub">2D SDK 就是数据网关 · 直读要素索引，与底图画面完全同源，真实且合规</p></div>
+              <div class="dgm-arrow">+</div>
+              <div class="dgm-box grow"><p class="dgm-title">② 交互不重建</p><p class="dgm-sub">先 2D 落图核对，再 3D 还原 · 2D 永远是对照标准与回退路径</p></div>
+              <div class="dgm-arrow">+</div>
+              <div class="dgm-box solo grow"><p class="dgm-title">③ 资产不购买</p><p class="dgm-sub">窗格 / 亮窗 / 霓虹 / 云 / 水波全在片元着色器里程序化生成，零贴图零模型</p></div>
+            </div>
+            <p class="back-arrow">三个「不重建」 = 投入全部落在渲染层与相机层</p>
+          </div>
+
+          <p>逐个展开：</p>
+
+          <ol>
+            <li><strong>数据不重建。</strong>2D 矢量 SDK 在浏览器里维护着一个实时要素索引，你要的楼块轮廓与高度、道路网、水系绿地、POI / 行政区划 / AOI 全在里面——直接读它，而不是另起炉灶接一套数据服务。这里有个反直觉的点：矢量瓦片通常是加密下发、只能经 SDK 读取的，你「绕不过去」；但这恰恰是最好的护栏——3D 数据必然真实（和 2D 画面完全同源），也必然合规（没有绕开授权链路）。</li>
+            <li><strong>交互不重建。</strong>搜索、路线、量测这些已经验证过的 2D 交互，先在 2D 上用 GeoJSON 落图核对，再在 3D 里「还原」成三维形态（信标、光带）。2D 一直是 3D 的对照标准和回退路径。</li>
+            <li><strong>资产不购买。</strong>城市级场景里「塑料感」和成本爆炸通常都来自资产：买来的白模、贴图、天空盒。把窗格、亮窗、霓虹灯带、体积云、水波、道路标线全部放进片元着色器程序化生成，既控住了体积，又拿到了主题级的可编程性。</li>
+          </ol>
+
+          <h2>三、第一步：把 2D SDK 当「数据网关」，而不是「地图」</h2>
+
+          <p>数据从哪来？答案藏在 SDK 实例里：矢量底图加载完成后，实例内存中维护着当前视野的要素缓存，通过要素查询接口（如 <code>querySourceFeatures</code>）按 sourceLayer 取出四类要素，在内存里完成一次「语义归一化」：</p>
+
+          <table>
+            <thead>
+              <tr><th>sourceLayer</th><th>类型</th><th>关键字段（按你的 SDK 实测为准）</th><th>3D 用途</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>building</td><td>面</td><td>高度（米）、楼栋唯一 ID、行政区划、AOI ID</td><td>楼体挤出；同 ID 合并多翼</td></tr>
+              <tr><td>road</td><td>线</td><td>道路等级码、名称</td><td>分级路带、道路名标注</td></tr>
+              <tr><td>landuse</td><td>面</td><td>用地分类码（水系 / 绿地 / 科教 / 居住 / 医疗 / 商业…）</td><td>水体、绿地、功能用地</td></tr>
+              <tr><td>poi</td><td>点</td><td>名称、分类、所属楼栋 ID / AOI ID</td><td>标注与楼块名称回填</td></tr>
+            </tbody>
+          </table>
+
+          <p>真正的功夫在<strong>清洗与去重</strong>——它决定 3D 画面「干不干净」：</p>
+
+          <ul>
+            <li><strong>父子瓦片重复要素：</strong>要素查询会同时返回父级与子级瓦片里的同一要素。楼块按「唯一 ID + 轮廓签名」去重；特别注意，同一 ID 的多个多边形往往是同一栋楼的不同翼——必须<strong>合并</strong>而不是整条丢弃，否则楼会缺胳膊少腿。</li>
+            <li><strong>道路碎线清洗（四步）：</strong>丢弃过短碎屑 → 拆分拓扑跳变段 → 同类端点链接（距离 + 方向双阈值）→ 拉普拉斯平滑。不做这一步，3D 道路带就是「串珠、断链、重影」。</li>
+            <li><strong>杂项：</strong>文本去空格、楼高 clamp（防异常值）、各类要素设上限保护（楼 6000 / 路 14000 / 用地 3200 / 标注 3600），超出截断保性能。</li>
+          </ul>
+
+          <p><strong>同步节奏</strong>：首次加载立即拉取；<code>idle</code> 事件立即同步；<code>moveend</code> 280ms 去抖；瓦片数据到达 <code>sourcedata</code> 480ms 节流。实测一次全量提取 + 几何重建 25~90ms，体感就是「实时」。</p>
+
+          <div class="note">
+            <p><strong>进阶形态「隐藏供数」：</strong>当产品要全屏 3D 时，把 2D 实例藏起来（移出视口即可），它不再负责「画」，只负责实时供数与相机同步。2D SDK 从「地图」退化成「数据网关」——这是整套方案里最省钱的一个决定。</p>
+          </div>
+
+          <h2>四、第二步：同构相机——性价比最高的一步</h2>
+
+          <p>要让 3D 和 2D「看起来是同一座城」，必须复刻主流 GL 矢量地图那套相机模型（Mapbox GL 定下的数学事实标准）。一共四条公式：</p>
+
+          <ul>
+            <li><strong>地面分辨率</strong>（512px 瓦片体系）：<code>res = 78271.5 × cos(lat) / 2^zoom</code>，单位米/像素；</li>
+            <li><strong>固定垂直视场角</strong>：FOV ≈ 36.87°，全平台一致；</li>
+            <li><strong>相机距离</strong>：<code>d = (H/2 × res) / tan(FOV/2)</code>，由视口高度与 zoom 唯一决定；</li>
+            <li><strong>相机位置与朝向</strong>：从目标点沿视线反推 <code>T + d·(−sin b·sin p, cos p, cos b·sin p)</code>；up 向量用「右向量 × 视线」叉积解析解，避免 pitch→0 时 <code>lookAt</code> 退化。</li>
+          </ul>
+
+          <p>顺带把阴影相机范围做成随视野自适应并对齐纹素，防止阴影抖动。这一步的回报远超代码本身：</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 02 · <b>双屏同构数据流</b> / Isomorphic dual-view data flow</p>
+            <div class="dgm-row">
+              <div class="dgm-col">
+                <div class="dgm-box sub grow"><p class="dgm-title">左屏 · 2D 矢量 SDK</p><p class="dgm-sub">矢量底图渲染 · 要素索引（数据源）· 搜索与路线落图</p></div>
+                <div class="dgm-arrow">▶<br /><span>center / zoom / pitch / bearing</span></div>
+                <div class="dgm-box solo grow"><p class="dgm-title">同构相机模型</p><p class="dgm-sub">同一套数学：两侧目标点、垂直 FOV、米制投影完全一致</p></div>
+                <div class="dgm-arrow">▶</div>
+              </div>
+              <div class="dgm-col">
+                <div class="dgm-arrow" style="padding:0 0 6px;">◀<br /><span>右屏操作 easeTo 回写左屏</span></div>
+                <div class="dgm-box grow"><p class="dgm-title">右屏 · 3D 引擎（Three.js / WebGL2）</p><p class="dgm-sub">合并几何 + 程序化材质 · 射线拾取 → 三角形反查楼块 · 信标与路线光带</p></div>
+                <div class="dgm-arrow">◀<br /><span>数据同步：idle 立即 / moveend 280ms 去抖 / sourcedata 480ms 节流</span></div>
+              </div>
+            </div>
+            <p class="back-arrow">双向同步闭环：任何「左屏有、右屏没有」都是 bug</p>
+          </div>
+
+          <ol>
+            <li><strong>双屏同构 → 一致性可验证。</strong>左屏 2D、右屏 3D，共享 center / zoom / pitch / bearing，两个画面天然互为验收标准。</li>
+            <li><strong>拾取互为回退。</strong>3D 侧射线命中三角形后经映射表反查楼块；2D 侧点击则用同构相机构建临时射线拾取——我们还因此绕过了 SDK 屏幕拾取接口的一个内部缺陷。</li>
+            <li><strong>贴合有保证。</strong>搜索结果、路线坐标与 3D 场景同一坐标系、同一米制投影，路线天然贴路，不需要任何人工纠偏。</li>
+          </ol>
+
+          <div class="note">
+            <p><strong>产品建议：</strong>把「双屏对比」做成第一版交付物，而不是开发期的中间过程。它既是工程侧的验证环境，也是给业务方看的「2D→3D 可信度证明」。</p>
+          </div>
+
+          <h2>五、第三步：合并几何——让 Draw Call 与数据量解耦</h2>
+
+          <p>城市级场景逐要素建模必死：几千个楼块就是几千个 Draw Call。三招把全场景压到常数：</p>
+
+          <ol>
+            <li><strong>楼体单 Mesh。</strong>外环逐边生成墙面三角形、屋顶用 earcut 三角化，全部楼块合并为<strong>一个</strong> Mesh；构建时顺带产出「三角形 → 楼块」映射数组，射线拾取用 <code>faceIndex</code> 反查楼块，零额外几何。顶点带 <code>aSeed</code>（楼栋随机种子）/ <code>aPart</code>（墙或屋顶）/ <code>aHeight</code>，供着色器做立面变化。</li>
+            <li><strong>道路属性驱动。</strong>折线生成左右边带（miter 拐角、方向余弦下限防尖刺），<strong>不烘焙颜色</strong>，输出 <code>aSide</code>（横向 −1..1）/ <code>aAlong</code>（沿路里程）/ <code>aMain</code>（主干道标记）三个属性；车道线、中心虚线、路缘、霓虹灯带全部留给片元着色器。主题切换只改 uniform，不重建几何。</li>
+            <li><strong>用地按类合并。</strong>水体、绿地、各功能用地各自三角化合并成小批 Mesh，y 值微抬升防 z-fighting。</li>
+          </ol>
+
+          <div class="stat-row">
+            <div class="stat"><b>27</b><span>默认视角全场景 Draw Calls（预算 ≤30）</span></div>
+            <div class="stat"><b>5–12 万</b><span>三角面数</span></div>
+            <div class="stat"><b>25–90ms</b><span>数据提取 + 重建耗时</span></div>
+            <div class="stat"><b>60fps</b><span>普通独显实测</span></div>
+          </div>
+
+          <p>关键在于：Draw Call 是<strong>常数</strong>，楼块涨十倍它也不涨——这就是「城市级」在浏览器里能成立的理由。合并批次之外，再配两件小事：像素比上限（<code>min(devicePixelRatio, 2)</code>）、静止不重绘的按需渲染（留给不需要持续动画的形态）。</p>
+
+          <h2>六、第四步：程序化着色——不买资产，买「可编程性」</h2>
+
+          <p>这是整套方案里技术密度最高、也是复利最大的一层。做法：保留 Three.js 的 PBR 光照、阴影、环境反射、雾，在 <code>MeshStandardMaterial.onBeforeCompile</code> 里注入程序化立面逻辑——PBR 的底子还在，画面细节全在片元里长出来：</p>
+
+          <ul>
+            <li><strong>窗格网格：</strong>层高、开间按楼栋随机化，<code>fwidth</code> 做抗锯齿；远景把亮窗比例过渡为均值，消除高频闪烁。</li>
+            <li><strong>立面分布：</strong>按楼栋随机种子在多种墙色间分布；超高层倾向玻璃幕墙（roughness / metalness 单独调整）；底层做连续橱窗带，屋顶做砂砾噪点。</li>
+            <li><strong>白昼 / 蓝调亮窗：</strong>按楼层成片点亮，暗层保留少量零星灯；由一个 uniform 控制全城灯窗开关。</li>
+            <li><strong>夜幕霓虹：</strong>办公横向窗带、竖向灯带、住宅连续窗组按「组」点亮，组内留暗窗与单窗；暖冷光按楼栋分布；塔冠灯带、半层灯带、竖向灯条按楼高分级出现。</li>
+          </ul>
+
+          <p><strong>天空与体积云</strong>：相机相对云层板 + 片元沿视线 6 步步进 + 三阶 fbm / billow / 域扭曲；朝太阳方向二次采样估算受光与银边；低缩放时云层淡出、雾密度同步衰减——否则看全城会被云挡住。云层同时进入 PMREM 环境贴图，玻璃幕墙与水面反射里都有天色。</p>
+
+          <p><strong>后处理</strong>：HalfFloat HDR + 4x MSAA → UnrealBloom → ACES 色调映射。三主题只动参数，不动几何：</p>
+
+          <table>
+            <thead>
+              <tr><th>主题</th><th>曝光</th><th>Bloom 强度</th><th>Bloom 阈值</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>白昼</td><td>1.02</td><td>0.06</td><td>0.97</td></tr>
+              <tr><td>蓝调</td><td>1.08</td><td>0.24</td><td>0.95</td></tr>
+              <tr><td>夜幕</td><td>1.10</td><td>0.46</td><td>0.87</td></tr>
+            </tbody>
+          </table>
+
+          <p>两个必踩的坑，先替你踩了：</p>
+
+          <ol>
+            <li><strong>稳定哈希。</strong><code>fract(sin(dot(p, …)) × 43758.5453)</code> 这种经典哈希一旦以 varying 为输入，透视插值的 1ulp 误差会被 GPU 放大成满屏噪点。换成乘加结构的 fract 哈希（导数有界），立愈。</li>
+            <li><strong>过曝收敛。</strong>夜景霓虹的高光一旦越过 Bloom 阈值，就是远景一片白色圆斑。把发光输出 <code>min(c, 阈值 − ε)</code> 压在阈值之下，霓虹的「亮」留给灯带本体。</li>
+          </ol>
+
+          <h2>七、第五步：标注与业务图层——「先 2D 落图，再 3D 还原」</h2>
+
+          <ul>
+            <li><strong>标注不用 WebGL 文本。</strong>DOM 叠加层 + 每帧投影：优先级避让（行政区划 &gt; 水系 &gt; 地标 &gt; 地铁 &gt; 公共设施 &gt; 商业 &gt; 建筑名）、缩放阈值、距离透明度、沿路旋转。城市级标注用 DOM 反而更稳——清晰度、无障碍、样式自由度都赢。</li>
+            <li><strong>验证顺序是方法论：</strong>搜索、路线先在 2D 用 GeoJSON 落图核对（位置对不对、路线贴不贴路），再在 3D 还原成信标与光带。你永远知道错在「数据」还是「渲染」，问题定位成本骤降。</li>
+            <li><strong>3D 侧同样合并。</strong>地点信标共用一套模板合并为 1 个 Draw Call（地面波纹环 + 光柱 + 菱形头）；路线光带做核心层 + 辉光层（加色混合）两层；起终点同 ID 去重防重叠。</li>
+            <li><strong>面板状态镜像。</strong>搜索 / 路线面板共享同一份业务状态，2D 侧操作 3D 侧实时同步——用户感知是「一个系统」，不是「两个 demo」。</li>
+            <li><strong>天气与量测。</strong>天气 = 同一状态源驱动 2D 粒子层 + 3D 云雾光照重算；量测 = 局部米制投影 + 鞋带公式，SVG 覆盖层每帧重投影，双击 / 右键 / Esc 全套键盘交互。</li>
+          </ul>
+
+          <h2>八、升级路线图：五个形态，一条复用线</h2>
+
+          <p>低成本的另一半来自「形态复用」：母版架构定型之后，每个新形态都是「减法 + 局部增强」，边际成本快速下降。</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 03 · <b>五阶段升级路线</b> / The five-stage roadmap</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">P0</span><div><p class="dgm-title">双屏对比母版</p><p class="dgm-sub">全量投入：数据管线 · 同构相机 · 合并几何 · 程序化材质 · 搜索 / 路线 / 天气 / 量测 —— 53 项端到端验证</p></div></div>
+              <div class="flow-step"><span class="flow-n">P1</span><div><p class="dgm-title">全屏 3D 城市</p><p class="dgm-sub">减法（隐藏 2D 供数）+ 视效吸收（自发光着色体系）+ 按需渲染 —— 47 项验证；单文件约 730KB</p></div></div>
+              <div class="flow-step"><span class="flow-n">P2</span><div><p class="dgm-title">单栋分层分户 LOD</p><p class="dgm-sub">增量：CAD 图纸 → 开源 WASM 转 DXF → 脚本提取 JSON → 原位 LOD（高缩放且近距时切换单栋实模）—— 41 项验证</p></div></div>
+              <div class="flow-step"><span class="flow-n">P3</span><div><p class="dgm-title">WebGPU 后端</p><p class="dgm-sub">重写渲染后端（WGSL 显式管线，10 Draw Calls/帧），复用数据 / 相机 / 几何 / 标注抽象 —— 36 项验证</p></div></div>
+              <div class="flow-step"><span class="flow-n">P4</span><div><p class="dgm-title">行业业务沙盘</p><p class="dgm-sub">引擎能力 × 行业业务：行人动画、监控视域、操作钩子；单文件 <code>file://</code> 直开</p></div></div>
+            </div>
+          </div>
+
+          <p>其中 <strong>P2 单栋 LOD</strong> 值得单独说：它证明「从 2D 到 3D」可以继续下钻到「从图纸到 3D」。没有建模师——用开源 DWG→DXF 转换库（WASM，本机离线）+ 提取脚本，直接把 CAD 墙线、门窗（含开向）、楼梯变成分层分户的可点击模型，再作为 3D 城市里的「原位 LOD」：同一相机、同一画布，高缩放且靠近楼栋时自动切换单栋实模，不是弹窗也不是 iframe。诚实的数据边界也要写清楚：图纸里的文字如果是矢量轮廓而非文本，房间名 / 编号 / 面积需要人工核定后写入提取脚本——换楼栋要重新核定。</p>
+
+          <h2>九、质量与交付：把预算变成断言</h2>
+
+          <ul>
+            <li><strong>双轨自动化验证。</strong>verify（功能级，Playwright 无头：三主题、相机联动、双向拾取、天气镜像、量测、无页面异常）+ smoke（发布产物冒烟：相对资源 200、真实数据同步、Draw Call 预算）。</li>
+            <li><strong>性能预算写进断言。</strong>「Draw Call ≤ 30」不是口头约定，是测试用例；预算回归可以直接红给你看。</li>
+            <li><strong>交付形态全谱系。</strong>相对路径静态站点（任意子目录可部署）+ Nginx / Docker 模板 + 零依赖静态服务器 + 单文件 HTML（<code>file://</code> 直开、微信可发）。内网演示、私有化部署、离线分发一次覆盖。</li>
+          </ul>
+
+          <h2>十、踩坑清单：替你先踩过的坑</h2>
+
+          <table>
+            <thead>
+              <tr><th>现象</th><th>根因</th><th>解法</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>2D 容器高度 0 / 白屏</td><td>SDK 注入的默认样式覆盖了自定义样式</td><td>提高选择器优先级</td></tr>
+              <tr><td>2D 屏幕拾取接口报错</td><td>SDK 拾取接口内部异常</td><td>用同构相机构建射线拾取回退</td></tr>
+              <tr><td>同一楼栋只剩一翼</td><td>按唯一 ID 整条去重</td><td>同 ID 合并多面，仅按轮廓签名去重</td></tr>
+              <tr><td>立面满屏噪点</td><td>经典哈希放大 varying 插值误差</td><td>乘加结构的稳定 fract 哈希</td></tr>
+              <tr><td>夜景远景白色圆斑</td><td>霓虹高光越过 Bloom 阈值</td><td>发光输出 min(c, 阈值−ε) 压回阈值下</td></tr>
+              <tr><td>低缩放看不清城市</td><td>体积云 + 远景雾过强</td><td>云层按 zoom 淡出 + 雾密度同步衰减</td></tr>
+              <tr><td>楼栋总览被裁切</td><td>拆解视图的层间距泄漏到总览</td><td>层间距仅在拆解视图生效</td></tr>
+              <tr><td>不可见网格仍被点到</td><td>隐藏节点仍参与射线检测</td><td>visible=false 且拾取层过滤</td></tr>
+              <tr><td>WGSL 编译失败</td><td>保留字 / 纹理采样须在 uniform control flow</td><td>按规范重写着色器</td></tr>
+              <tr><td>3D 道路串珠断链</td><td>瓦片碎线直接挤带</td><td>四步清洗 + 最小线宽 + 盒式滤波标线</td></tr>
+              <tr><td>无头浏览器无 WebGPU</td><td>无适配器</td><td>启动参数开启硬件加速</td></tr>
+              <tr><td>单文件内联 JS 乱码</td><td>String.replace 特殊替换模式（$&amp;）</td><td>replacer 函数 + 转义闭合标签</td></tr>
+            </tbody>
+          </table>
+
+          <h2>十一、边界与风险：说清楚，才敢上生产</h2>
+
+          <ol>
+            <li><strong>瓦片加密 = 只能经 SDK 供数。</strong>性能上限受 SDK 要素索引约束；但反过来它也是合规护栏——数据链路没有绕开授权。</li>
+            <li><strong>楼块有 minzoom。</strong>实测楼块要素约 zoom ≥ 15 才出现：低缩放只能展示路网、用地、标注与远景城市，产品文案别承诺「全世界都立体」。</li>
+            <li><strong>投影是近似。</strong>等距圆柱近似在城市尺度误差亚米级；跨城市、大范围需分城原点或换投影。</li>
+            <li><strong>Key 安全。</strong>演示 key 前端注入只限内网验证；生产必须后端代理下发 + 域名白名单 + 配额频控。</li>
+            <li><strong>数据上限。</strong>超大城市核心区需要流式 / 分块更新（增量替换快照是明确的下一步）。</li>
+            <li><strong>WebGPU 兼容性。</strong>需要较新浏览器 + 安全上下文 + 硬件加速；必须保留 WebGL 主路径，WebGPU 作为增强后端。</li>
+          </ol>
+
+          <h2>十二、成本小结</h2>
+
+          <div class="vs">
+            <div class="dgm-col">
+              <span class="vs-badge a">不需要投入 / Not needed</span>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 三维数据采购</p><p class="dgm-sub">要素索引直读，零数据成本</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 人工建模团队</p><p class="dgm-sub">挤出 + 程序化材质替代建模</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 三维引擎授权</p><p class="dgm-sub">Three.js / WebGPU 开放技术栈</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 贴图 / 模型资产库</p><p class="dgm-sub">窗格、云、水波全在片元里</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 服务器渲染</p><p class="dgm-sub">纯浏览器端算力</p></div>
+            </div>
+            <div class="dgm-col">
+              <span class="vs-badge b">需要投入 / Invest here</span>
+              <div class="dgm-box"><p class="dgm-title">相机数学（一次性）</p><p class="dgm-sub">啃透一套 GL 相机模型，永久复用</p></div>
+              <div class="dgm-box"><p class="dgm-title">几何管线与着色器体系</p><p class="dgm-sub">母版阶段一次性建好，后续只做减法</p></div>
+              <div class="dgm-box"><p class="dgm-title">自动化验证基建</p><p class="dgm-sub">verify + smoke 双轨，形态越多回本越快</p></div>
+              <div class="dgm-box"><p class="dgm-title">性能预算纪律</p><p class="dgm-sub">Draw Call / 同步延迟写进断言</p></div>
+            </div>
+          </div>
+
+          <p>从零到双屏母版是投入最重的一段——相机数学、数据管线、材质体系都要在此定型；之后每个新形态的边际成本显著下降，全屏版、单栋 LOD、WebGPU 版、行业沙盘都是从同一套架构上「长」出来的。</p>
+
+          <h2>结语</h2>
+
+          <p>3D 不是把 2D 推倒重来，而是在 2D 的地基上加一层「<strong>同构相机 + 合并几何 + 程序化材质</strong>」。回头看，这条路线成立靠两条底线：</p>
+
+          <p><strong>数据真实性是第一性原则</strong>——不造数据、不绕授权，让 3D 城市「长」在真实矢量数据上，双屏同源就是最硬的验收标准；<strong>验证自动化是工程底线</strong>——预算进断言、发布有冒烟，每个形态都可回归、可交付。</p>
+
+          <p>如果你的团队手里也有一套成熟的 2D 矢量地图，这条路线的门槛比想象中低：真正要新建的东西，只有渲染层与相机层。剩下的，都是你已经有的。</p>
+
+        </div>
+
+        <!-- ==================== EN ==================== -->
+        <div data-lang="en" hidden>
+
+          <p>You have a rock-solid 2D vector map application: basemap, search, routing, measurement, business layers — all working fine in 2D. Then the requirement lands: "we want 3D."</p>
+
+          <p>We recently upgraded a city-scale 2D vector map into a 3D city. Across the whole process we <strong>purchased zero data, bought zero model assets, and rewrote zero existing interactions</strong> — and the project grew into five product forms (dual-view comparison, full-screen 3D city, a single-building floor-by-floor model, a WebGPU backend, and an industry sandbox), each with automated verification. This post breaks down the complete "low-cost 2D→3D" route.</p>
+
+          <h2>1. Three Paths in Front of You</h2>
+
+          <p>"We need 3D" usually means three options with very different cost structures:</p>
+
+          <table>
+            <thead>
+              <tr><th>Path</th><th>Approach</th><th>Cost structure</th><th>Main problems</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>A. Buy a 3D basemap</td><td>Integrate a vendor's 3D tiles / white-model product</td><td>Recurring fees by usage and coverage</td><td>Styling at the vendor's mercy; business layers hard to customize; city-scale coverage gets expensive</td></tr>
+              <tr><td>B. Manual modeling + 3D engine</td><td>A modeling team produces white/precision models into a traditional 3D GIS or game engine</td><td>Modeling fees + production time + engine licensing</td><td>Cost explodes at city scale; data forever lags behind the real city</td></tr>
+              <tr><td>C. Build a lightweight 3D layer</td><td>Keep the 2D vector SDK as the data foundation; add a self-built WebGL 3D engine on top</td><td>Investment concentrated in the render and camera layers</td><td>A one-time technical bar: camera math, geometry pipeline, shaders</td></tr>
+            </tbody>
+          </table>
+
+          <p>We chose Path C, and the whole bet fits in one sentence:</p>
+
+          <div class="note">
+            <p><strong>Don't rebuild the data, don't rebuild the interactions, don't buy assets — put the entire investment into the two genuinely new things: the render layer and the camera layer.</strong></p>
+          </div>
+
+          <h2>2. The Governing Principle: Three "Don't Rebuilds"</h2>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 01 · <b>The three pillars of "low cost"</b> / 低成本的三个支柱</p>
+            <div class="dgm-row">
+              <div class="dgm-box solo grow"><p class="dgm-title">① Don't rebuild data</p><p class="dgm-sub">The 2D SDK is the data gateway · read its feature index directly — same source as the basemap, real and compliant</p></div>
+              <div class="dgm-arrow">+</div>
+              <div class="dgm-box grow"><p class="dgm-title">② Don't rebuild interactions</p><p class="dgm-sub">Verify on 2D first, then restore in 3D · 2D remains the reference standard and the fallback path</p></div>
+              <div class="dgm-arrow">+</div>
+              <div class="dgm-box solo grow"><p class="dgm-title">③ Don't buy assets</p><p class="dgm-sub">Windows / lit windows / neon / clouds / water all generated procedurally in fragment shaders — zero textures, zero models</p></div>
+            </div>
+            <p class="back-arrow">Three "don't rebuilds" = all investment lands on the render and camera layers</p>
+          </div>
+
+          <p>Each in turn:</p>
+
+          <ol>
+            <li><strong>Don't rebuild the data.</strong> A 2D vector SDK maintains a live feature index in the browser: building footprints with heights, the road network, water and greenery, POI / admin boundaries / AOIs — all of it. Read it directly instead of wiring up a separate data service. Here's the counterintuitive part: vector tiles are usually delivered encrypted and can only be read through the SDK — you "can't bypass it." That constraint is actually the best guardrail: the 3D data is guaranteed real (exactly the same source as the 2D picture) and guaranteed compliant (the licensed data path stays intact).</li>
+            <li><strong>Don't rebuild the interactions.</strong> For search, routing, measurement — interactions you've already validated — plot them on 2D with GeoJSON first to verify, then "restore" them in 3D as beacons and light ribbons. 2D remains both the reference standard and the fallback.</li>
+            <li><strong>Don't buy assets.</strong> At city scale, both the "plastic look" and the cost explosion usually come from assets: purchased white models, textures, skyboxes. Generating window grids, lit windows, neon strips, volumetric clouds, water shimmer, and road markings procedurally in fragment shaders controls size and buys theme-level programmability at the same time.</li>
+          </ol>
+
+          <h2>3. Step One: Treat the 2D SDK as a "Data Gateway", Not a "Map"</h2>
+
+          <p>Where does the data come from? The answer is inside the SDK instance: once the vector basemap loads, the instance keeps a feature cache for the current viewport in memory. Query it (e.g. <code>querySourceFeatures</code>) by sourceLayer to pull four feature classes, then normalize them once in memory:</p>
+
+          <table>
+            <thead>
+              <tr><th>sourceLayer</th><th>Type</th><th>Key fields (measure against your own SDK)</th><th>Used in 3D for</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>building</td><td>Polygon</td><td>Height (m), building unique ID, admin code, AOI ID</td><td>Extruded masses; merge wings by ID</td></tr>
+              <tr><td>road</td><td>Line</td><td>Road class code, name</td><td>Classified road ribbons, road-name labels</td></tr>
+              <tr><td>landuse</td><td>Polygon</td><td>Land-use class code (water / green / education / residential / medical / commercial…)</td><td>Water bodies, greenery, functional zones</td></tr>
+              <tr><td>poi</td><td>Point</td><td>Name, category, owning building ID / AOI ID</td><td>Labels and building-name backfill</td></tr>
+            </tbody>
+          </table>
+
+          <p>The real craft is in <strong>cleaning and deduplication</strong> — it decides whether the 3D scene looks clean:</p>
+
+          <ul>
+            <li><strong>Parent/child tile duplicates:</strong> feature queries return the same feature from both parent and child tiles. Deduplicate buildings by "unique ID + footprint signature"; note that multiple polygons sharing one ID are often different wings of the same building — you must <strong>merge</strong> them, not drop them, or buildings lose limbs.</li>
+            <li><strong>Road fragment cleaning (four steps):</strong> drop debris shorter than ~3m → split segments at topology jumps → link endpoints of the same class (distance + direction thresholds) → Laplacian smoothing. Skip this and your 3D road ribbons will bead, break, and ghost.</li>
+            <li><strong>Housekeeping:</strong> strip whitespace from text, clamp building heights (against anomalies), and cap each class for performance (buildings 6,000 / roads 14,000 / landuse 3,200 / labels 3,600).</li>
+          </ul>
+
+          <p><strong>Sync cadence:</strong> pull immediately on first load; sync instantly on <code>idle</code>; debounce <code>moveend</code> at 280ms; throttle tile arrivals (<code>sourcedata</code>) at 480ms. A full extract + geometry rebuild measured 25–90ms — perceptually "real time."</p>
+
+          <div class="note">
+            <p><strong>The advanced form, "hidden data feed":</strong> when the product goes full-screen 3D, hide the 2D instance (just push it out of the viewport). It stops "drawing" and only feeds data and syncs the camera. The 2D SDK degenerates from "map" into "data gateway" — the single cheapest decision in this whole route.</p>
+          </div>
+
+          <h2>4. Step Two: The Isomorphic Camera — the Best Value-for-Money Move</h2>
+
+          <p>To make 2D and 3D "look like the same city," you must replicate the camera model used by mainstream GL vector maps — the de-facto math standard set by Mapbox GL. Four formulas:</p>
+
+          <ul>
+            <li><strong>Ground resolution</strong> (512px tile system): <code>res = 78271.5 × cos(lat) / 2^zoom</code>, meters per pixel;</li>
+            <li><strong>Fixed vertical FOV</strong>: ≈ 36.87°, identical across platforms;</li>
+            <li><strong>Camera distance</strong>: <code>d = (H/2 × res) / tan(FOV/2)</code>, uniquely determined by viewport height and zoom;</li>
+            <li><strong>Camera position and orientation</strong>: back off from the target along the sight line, <code>T + d·(−sin b·sin p, cos p, cos b·sin p)</code>; derive the up vector analytically as right × sight-line, so <code>lookAt</code> doesn't degenerate as pitch→0.</li>
+          </ul>
+
+          <p>While you're there, make the shadow-camera extent adapt to the visible area and snap to texel grids to stop shadow shimmer. The return on this step far exceeds the code itself:</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 02 · <b>Isomorphic dual-view data flow</b> / 双屏同构数据流</p>
+            <div class="dgm-row">
+              <div class="dgm-col">
+                <div class="dgm-box sub grow"><p class="dgm-title">Left pane · 2D vector SDK</p><p class="dgm-sub">Vector basemap rendering · feature index (data source) · search and route overlays</p></div>
+                <div class="dgm-arrow">▶<br /><span>center / zoom / pitch / bearing</span></div>
+                <div class="dgm-box solo grow"><p class="dgm-title">Isomorphic camera model</p><p class="dgm-sub">One set of math: identical targets, vertical FOV, and metric projection on both sides</p></div>
+                <div class="dgm-arrow">▶</div>
+              </div>
+              <div class="dgm-col">
+                <div class="dgm-arrow" style="padding:0 0 6px;">◀<br /><span>right-pane gestures write back via easeTo</span></div>
+                <div class="dgm-box grow"><p class="dgm-title">Right pane · 3D engine (Three.js / WebGL2)</p><p class="dgm-sub">Merged geometry + procedural materials · ray picking → triangle-to-building lookup · beacons and route ribbons</p></div>
+                <div class="dgm-arrow">◀<br /><span>data sync: instant on idle / 280ms debounce on moveend / 480ms throttle on sourcedata</span></div>
+              </div>
+            </div>
+            <p class="back-arrow">A two-way sync loop: anything visible on the left but missing on the right is a bug</p>
+          </div>
+
+          <ol>
+            <li><strong>Isomorphic panes → verifiable consistency.</strong> Left is 2D, right is 3D, sharing center / zoom / pitch / bearing — the two views validate each other by construction.</li>
+            <li><strong>Picking falls back both ways.</strong> In 3D, a ray hit on a triangle maps back to a building via the lookup table; on the 2D side, clicks use the isomorphic camera to build a temporary picking ray — which also let us route around an internal defect in the SDK's screen-picking API.</li>
+            <li><strong>Alignment comes free.</strong> Search results and route coordinates share the coordinate system and the metric projection with the 3D scene, so routes hug roads with zero manual correction.</li>
+          </ol>
+
+          <div class="note">
+            <p><strong>Product advice:</strong> ship the dual-view comparison as your first deliverable, not as an intermediate dev artifact. It doubles as the engineering verification rig and as the credibility proof ("2D→3D") you show the business side.</p>
+          </div>
+
+          <h2>5. Step Three: Merged Geometry — Decouple Draw Calls from Data Volume</h2>
+
+          <p>Per-feature meshes are fatal at city scale: thousands of buildings means thousands of draw calls. Three moves compress the whole scene to a constant:</p>
+
+          <ol>
+            <li><strong>One mesh for all buildings.</strong> Generate wall triangles edge by edge around each ring, triangulate roofs with earcut, and merge every building into <strong>a single</strong> mesh; while building it, also emit a "triangle → building" lookup array so picking uses <code>faceIndex</code> to resolve buildings with zero extra geometry. Vertices carry <code>aSeed</code> (per-building random seed) / <code>aPart</code> (wall or roof) / <code>aHeight</code> for facade variation in the shader.</li>
+            <li><strong>Attribute-driven roads.</strong> Build left/right edge ribbons from polylines (miter corners, a direction-cosine floor against spikes), and <strong>don't bake colors</strong> — output <code>aSide</code> (cross −1..1) / <code>aAlong</code> (mileage along the road) / <code>aMain</code> (arterial flag). Lane lines, center dashes, curbs, and neon strips are all left to the fragment shader; theme switches touch uniforms only, never geometry.</li>
+            <li><strong>Land use merged per class.</strong> Water, greenery, and each functional zone are triangulated and merged into small batches, with y-values nudged up to avoid z-fighting.</li>
+          </ol>
+
+          <div class="stat-row">
+            <div class="stat"><b>27</b><span>Draw Calls, whole scene at the default view (budget ≤30)</span></div>
+            <div class="stat"><b>50–120k</b><span>triangles</span></div>
+            <div class="stat"><b>25–90ms</b><span>extract + rebuild per sync</span></div>
+            <div class="stat"><b>60fps</b><span>measured on a consumer discrete GPU</span></div>
+          </div>
+
+          <p>The point: Draw Call is a <strong>constant</strong> — grow the buildings tenfold and it doesn't move. That is why "city scale" is viable in a browser. Beyond batching, two small habits: cap the pixel ratio (<code>min(devicePixelRatio, 2)</code>) and render on demand (no redraw at rest) for the forms that don't run continuous animation.</p>
+
+          <h2>6. Step Four: Procedural Shading — Don't Buy Assets, Buy "Programmability"</h2>
+
+          <p>This is the densest layer technically and the one that compounds hardest. The approach: keep Three.js's PBR lighting, shadows, environment reflections, and fog, and inject procedural facade logic via <code>MeshStandardMaterial.onBeforeCompile</code> — the PBR foundation stays, and all visual detail grows in the fragment shader:</p>
+
+          <ul>
+            <li><strong>Window grids:</strong> floor height and bay width randomized per building; <code>fwidth</code>-based anti-aliasing; at distance, blend lit-window ratios toward the mean to kill high-frequency flicker.</li>
+            <li><strong>Facade distribution:</strong> per-building seeds spread several wall tones; high-rises lean toward glass curtain walls (separate roughness / metalness); a continuous shopfront band at street level; gravel noise on roofs.</li>
+            <li><strong>Daylight / blue-hour lit windows:</strong> lit in blocks by floor, with a few stray lights in dark floors; one uniform switches the whole city's windows on and off.</li>
+            <li><strong>Night neon:</strong> office horizontal bands, vertical light strips, and residential window clusters light up per group, with dark windows and single strays inside each group; warm/cool distribution per building; crown strips, mid-floor bands, and vertical lines appear in tiers by building height.</li>
+          </ul>
+
+          <p><strong>Sky and volumetric clouds:</strong> a camera-relative cloud slab + 6-step ray marching in the fragment shader + 3-octave fbm / billow / domain warping; a second sample toward the sun estimates lighting and the silver lining; at low zoom the clouds fade out and fog density decays with them — otherwise a whole-city view gets walled off by clouds. The cloud layer also enters the PMREM environment map, so glass facades and water reflect the sky.</p>
+
+          <p><strong>Post-processing:</strong> HalfFloat HDR + 4x MSAA → UnrealBloom → ACES tone mapping. Themes change parameters only, never geometry:</p>
+
+          <table>
+            <thead>
+              <tr><th>Theme</th><th>Exposure</th><th>Bloom strength</th><th>Bloom threshold</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Daylight</td><td>1.02</td><td>0.06</td><td>0.97</td></tr>
+              <tr><td>Blue hour</td><td>1.08</td><td>0.24</td><td>0.95</td></tr>
+              <tr><td>Night neon</td><td>1.10</td><td>0.46</td><td>0.87</td></tr>
+            </tbody>
+          </table>
+
+          <p>Two pits you will fall into — we already did:</p>
+
+          <ol>
+            <li><strong>Stable hashing.</strong> The classic <code>fract(sin(dot(p, …)) × 43758.5453)</code> hash, fed with a varying, amplifies 1ulp perspective-interpolation error into full-screen noise on the GPU. Switch to a multiply-add fract hash with bounded derivatives — instant cure.</li>
+            <li><strong>Overexposure control.</strong> The moment neon highlights cross the Bloom threshold, the far view grows white blobs. Clamp emissive output with <code>min(c, threshold − ε)</code> and leave the "brightness" to the light strips themselves.</li>
+          </ol>
+
+          <h2>7. Step Five: Labels and Business Layers — "Verify on 2D First, Restore in 3D"</h2>
+
+          <ul>
+            <li><strong>Skip WebGL text for labels.</strong> A DOM overlay + per-frame projection: priority-based decluttering (admin &gt; water &gt; landmarks &gt; metro &gt; public facilities &gt; commercial &gt; building names), zoom thresholds, distance opacity, along-road rotation. For city-scale labels, DOM actually wins — sharpness, accessibility, styling freedom.</li>
+            <li><strong>The verification order is the methodology:</strong> plot search results and routes on 2D with GeoJSON first (right position? does the route hug the road?), then restore them in 3D as beacons and ribbons. You always know whether the bug is in "data" or "rendering" — triage cost collapses.</li>
+            <li><strong>Merge on the 3D side too.</strong> Place beacons share one template merged into a single Draw Call (ground ripple ring + light column + octahedron head); the route ribbon is a core layer plus an additive glow layer; same-ID endpoints are deduplicated to avoid overlap.</li>
+            <li><strong>Mirrored panel state.</strong> Search / route panels share one business state, so an action on the 2D side syncs to 3D instantly — users perceive "one system," not "two demos."</li>
+            <li><strong>Weather and measurement.</strong> Weather = one state source driving both the 2D particle layer and a 3D cloud/fog/lighting recomputation; measurement = a local metric projection + the shoelace formula, with an SVG overlay re-projected every frame and full keyboard support (double-click / right-click / Esc).</li>
+          </ul>
+
+          <h2>8. The Upgrade Roadmap: Five Forms, One Reuse Line</h2>
+
+          <p>The other half of "low cost" comes from <strong>form reuse</strong>: once the master architecture settles, every new form is "subtraction + local enhancement," and marginal cost falls fast.</p>
+
+          <div class="dgm">
+            <p class="dgm-cap">FIG 03 · <b>The five-stage roadmap</b> / 五阶段升级路线</p>
+            <div class="flow">
+              <div class="flow-step"><span class="flow-n">P0</span><div><p class="dgm-title">Dual-view master build</p><p class="dgm-sub">Full investment: data pipeline · isomorphic camera · merged geometry · procedural materials · search / route / weather / measurement — 53 e2e checks</p></div></div>
+              <div class="flow-step"><span class="flow-n">P1</span><div><p class="dgm-title">Full-screen 3D city</p><p class="dgm-sub">Subtraction (hide the 2D feed) + absorbed visuals (self-emissive shading system) + render-on-demand — 47 checks; single file ≈ 730KB</p></div></div>
+              <div class="flow-step"><span class="flow-n">P2</span><div><p class="dgm-title">Single-building floor-by-floor LOD</p><p class="dgm-sub">Addition: CAD drawings → open-source WASM DWG→DXF → extraction script to JSON → in-place LOD (switch to the real model at high zoom and close range) — 41 checks</p></div></div>
+              <div class="flow-step"><span class="flow-n">P3</span><div><p class="dgm-title">WebGPU backend</p><p class="dgm-sub">Rewritten render backend (explicit WGSL pipelines, 10 Draw Calls/frame), reusing the data / camera / geometry / label abstractions — 36 checks</p></div></div>
+              <div class="flow-step"><span class="flow-n">P4</span><div><p class="dgm-title">Industry business sandbox</p><p class="dgm-sub">Engine capability × industry business: pedestrian animation, camera fields of view, operation hooks; single file opens via <code>file://</code></p></div></div>
+            </div>
+          </div>
+
+          <p><strong>P2, the single-building LOD</strong>, deserves a note of its own: it proves "2D→3D" can drill one level deeper into "drawings→3D." No modelers involved — an open-source DWG→DXF converter (WASM, offline on the local machine) plus an extraction script turn CAD wall lines, doors and windows (with swing directions), and stairs into a clickable floor-by-floor model, which then becomes an "in-place LOD" inside the 3D city: same camera, same canvas, switching to the real single-building model automatically at high zoom near the building — no popup, no iframe. Be honest about the data boundary too: if text in the drawings is vector outlines rather than text entities, room names / numbers / areas must be manually verified and written into the extraction script — and re-verified for every new building.</p>
+
+          <h2>9. Quality and Delivery: Turn Budgets into Assertions</h2>
+
+          <ul>
+            <li><strong>Two-track automated verification.</strong> verify (functional: Playwright headless — three themes, camera sync, two-way picking, weather mirroring, measurement, zero page errors) + smoke (release artifacts: relative assets return 200, real data syncs, Draw Call budget holds).</li>
+            <li><strong>Put the performance budget into assertions.</strong> "Draw Calls ≤ 30" isn't a verbal agreement — it's a test case, and regressions turn red automatically.</li>
+            <li><strong>The full delivery spectrum.</strong> A relative-path static site (deployable under any subdirectory) + Nginx / Docker templates + a zero-dependency static server + single-file HTML (opens via <code>file://</code>, shareable over chat apps). Intranet demos, private deployment, and offline distribution — covered in one stroke.</li>
+          </ul>
+
+          <h2>10. The Pitfall List: We Stepped on These First</h2>
+
+          <table>
+            <thead>
+              <tr><th>Symptom</th><th>Root cause</th><th>Fix</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>2D container height 0 / blank</td><td>SDK-injected default style overrides custom styles</td><td>Raise selector specificity</td></tr>
+              <tr><td>2D screen-picking API throws</td><td>Internal defect in the SDK's picking API</td><td>Fall back to ray picking built from the isomorphic camera</td></tr>
+              <tr><td>A building loses all but one wing</td><td>Deduplicating whole features by unique ID</td><td>Merge polygons sharing an ID; dedupe by footprint signature only</td></tr>
+              <tr><td>Full-screen noise on facades</td><td>Classic hash amplifies varying interpolation error</td><td>Multiply-add fract hash with bounded derivatives</td></tr>
+              <tr><td>White blobs in the distant night view</td><td>Neon highlights crossing the Bloom threshold</td><td>Clamp emissive with min(c, threshold−ε)</td></tr>
+              <tr><td>City unreadable at low zoom</td><td>Volumetric clouds + distant fog too strong</td><td>Fade clouds by zoom + decay fog density in step</td></tr>
+              <tr><td>Building overview gets clipped</td><td>Exploded-view floor spacing leaks into the overview</td><td>Apply spacing only in the exploded view</td></tr>
+              <tr><td>Invisible meshes still clickable</td><td>Hidden nodes still participate in ray tests</td><td>Set visible=false and filter the pick layer</td></tr>
+              <tr><td>WGSL compilation failures</td><td>Reserved words / texture sampling must be in uniform control flow</td><td>Rewrite the shaders to spec</td></tr>
+              <tr><td>3D roads bead and break</td><td>Tile fragments extruded as-is</td><td>Four-step cleaning + minimum width + box-filtered markings</td></tr>
+              <tr><td>No WebGPU in headless browsers</td><td>No adapter</td><td>Enable hardware acceleration via launch flags</td></tr>
+              <tr><td>Inlined JS corrupted in the single file</td><td>String.replace special replacement patterns ($&amp;)</td><td>Use a replacer function + escape closing tags</td></tr>
+            </tbody>
+          </table>
+
+          <h2>11. Boundaries and Risks: Say Them Out Loud Before Production</h2>
+
+          <ol>
+            <li><strong>Encrypted tiles = the SDK is the only data feed.</strong> The performance ceiling is bounded by the SDK's feature index; in return, the licensed data path stays intact — a compliance guardrail.</li>
+            <li><strong>Buildings have a minzoom.</strong> Building features only appear around zoom ≥ 15 in our measurements: at low zoom you can only show roads, land use, labels, and a distant skyline — don't promise "the whole world in 3D" in product copy.</li>
+            <li><strong>The projection is an approximation.</strong> The equirectangular approximation is sub-meter at city scale; multi-city or wide-area coverage needs per-city origins or a different projection.</li>
+            <li><strong>Key security.</strong> Front-end-injected demo keys are for intranet verification only; production must proxy keys through a backend with domain allow-lists, quotas, and rate limits.</li>
+            <li><strong>Data caps.</strong> Mega-city cores need streaming / chunked updates (incremental tile updates instead of full snapshot replacement is the explicit next step).</li>
+            <li><strong>WebGPU compatibility.</strong> Requires a recent browser + secure context + hardware acceleration; keep the WebGL path as the main route and treat WebGPU as an enhancement backend.</li>
+          </ol>
+
+          <h2>12. The Cost Summary</h2>
+
+          <div class="vs">
+            <div class="dgm-col">
+              <span class="vs-badge a">Not needed / 不需要投入</span>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 3D data procurement</p><p class="dgm-sub">Direct reads from the feature index — zero data cost</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ A modeling team</p><p class="dgm-sub">Extrusion + procedural materials replace modeling</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ 3D engine licensing</p><p class="dgm-sub">Three.js / WebGPU — an open tech stack</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ Texture / model asset libraries</p><p class="dgm-sub">Windows, clouds, water — all in the fragment shader</p></div>
+              <div class="dgm-box sub"><p class="dgm-title good">✓ Server-side rendering</p><p class="dgm-sub">All compute stays in the browser</p></div>
+            </div>
+            <div class="dgm-col">
+              <span class="vs-badge b">Invest here / 需要投入</span>
+              <div class="dgm-box"><p class="dgm-title">Camera math (one-time)</p><p class="dgm-sub">Master one GL camera model; reuse it forever</p></div>
+              <div class="dgm-box"><p class="dgm-title">Geometry pipeline + shader system</p><p class="dgm-sub">Built once in the master phase; every later form subtracts</p></div>
+              <div class="dgm-box"><p class="dgm-title">Automated verification infra</p><p class="dgm-sub">verify + smoke tracks; the more forms, the faster it pays back</p></div>
+              <div class="dgm-box"><p class="dgm-title">Performance budget discipline</p><p class="dgm-sub">Draw Calls and sync latency go into assertions</p></div>
+            </div>
+          </div>
+
+          <p>Getting from zero to the dual-view master build is the heaviest stretch — camera math, the data pipeline, and the material system all set their final form here. After that, marginal cost per new form drops sharply: the full-screen city, the single-building LOD, the WebGPU backend, and the industry sandbox all grew out of the same architecture.</p>
+
+          <h2>Closing</h2>
+
+          <p>3D is not a teardown of 2D — it's one extra layer on 2D's foundation: an <strong>isomorphic camera, merged geometry, and procedural materials</strong>. Looking back, the route stands on two bottom lines:</p>
+
+          <p><strong>Data truthfulness as the first principle</strong> — no fabricated data, no bypassed licensing; the 3D city "grows" out of real vector data, and the same-source dual view is the hardest acceptance test. <strong>Verification automation as the engineering floor</strong> — budgets become assertions, releases get smoke checks, and every form stays regression-safe and deliverable.</p>
+
+          <p>If your team already owns a mature 2D vector map, this route is more approachable than it looks: the only things you truly build from scratch are the render layer and the camera layer. Everything else, you already have.</p>
+
+        </div>
+
+        <nav class="post-nav">
+          <div>
+            <a href="../blog.html">
+              <span data-lang="zh">← 返回博客</span>
+              <span data-lang="en" hidden>← Back to blog</span>
+            </a>
+          </div>
+        </nav>
+      </main>
+    </div>
+  </div>
+
+  <div id="site-footer"></div>
+  <script src="../assets/js/site-config.js"></script>
+  <script src="../assets/js/main.js"></script>
+</body>
+</html>

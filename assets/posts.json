@@ -1,5 +1,24 @@
 [
   {
+    "title": "From 2D to 3D: A Low-Cost Blueprint for Turning a 2D Web Map into a 3D City",
+    "title_zh": "从二维到三维：一套低成本的城市级地图 3D 升级路线",
+    "slug": "low-cost-2d-to-3d-city",
+    "date": "2026-12-25",
+    "tags": [
+      "Map Engine",
+      "3D Visualization",
+      "WebGL"
+    ],
+    "tags_zh": [
+      "地图引擎",
+      "三维可视化",
+      "WebGL"
+    ],
+    "excerpt": "Have a mature 2D vector map and need a 3D city? This post lays out a low-cost upgrade path that buys no data, no models, and rebuilds no interactions: treat the 2D SDK as a data gateway, replicate the GL camera model for isomorphic dual-view sync, keep Draw Calls flat with merged geometry, replace asset-heavy pipelines with procedural shaders — plus a five-stage product roadmap and a battle-tested pitfall list.",
+    "excerpt_zh": "已有二维矢量地图，想要 3D 城市？本文给一条不采购数据、不买建模资产、不重建交互的低成本升级路线：把 2D SDK 当数据网关、复刻 GL 相机模型做同构联动、用合并几何压住 Draw Call、用程序化着色器替代资产堆砌，并给出五形态升级路线图与一份踩坑清单。",
+    "file": "blog/low-cost-2d-to-3d-city.html"
+  },
+  {
     "title": "Prompt Engineering: An AI Product Manager's Practice",
     "title_zh": "提示词工程 · AI 产品经理实践",
     "slug": "prompt-engineering-for-pms",
